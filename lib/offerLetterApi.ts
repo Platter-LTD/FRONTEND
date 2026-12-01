@@ -90,27 +90,54 @@ export function extractPostApprovalFulfillment(
   }
 }
 
+/** "Offer-Pending" / "offer pending" → "offer_pending" — the same normalisation the step thread uses. */
+const norm = (v: unknown) =>
+  String(v ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, "_")
+
+/** Fulfilment states where the letter can still be chosen or replaced (blank = the API sent no fulfilment record, common for loans). */
+const LETTER_OPEN_PAF = new Set(["", "offer_pending", "offer_sent", "pending", "approved", "awaiting_offer", "awaiting_acceptance"])
+
+/** Past approval, by the same signals the step thread uses to put the loan on "Accept offer". */
+function isPastApproval(workflowStatus: string, status: string, pafStatus: string): boolean {
+  return (
+    workflowStatus === "approved" ||
+    workflowStatus === "offer_sent" ||
+    workflowStatus.includes("offer") ||
+    workflowStatus.includes("awaiting_acceptance") ||
+    status === "approved" ||
+    pafStatus === "offer_pending" ||
+    pafStatus === "offer_sent"
+  )
+}
+
 /**
- * Show letter generate / upload (or replace) while approved + offer_pending on offer_letter.
- * Allow replace after a letter was already sent until the applicant accepts/declines.
+ * True while the merchant can generate or upload (or replace) the offer letter: the application is
+ * approved and the applicant hasn't accepted, declined or been disbursed yet. Matches the step
+ * thread, so whenever "Accept offer" shows as in progress the letter actions are available.
+ *
+ * History: until 29 Jul (aebc265) this was looser; it then required `loanWorkflowStatus ===
+ * "approved"` AND `postApprovalFulfillment.status === "offer_pending"` exactly, which hid the
+ * actions for approved loans without a fulfilment record or with another status (e.g. offer_sent).
  */
 export function isAwaitingOfferLetterChoice(raw: Record<string, unknown> | null | undefined): boolean {
   if (!raw) return false
-  const workflowStatus = String(raw.loanWorkflowStatus || "").trim().toLowerCase()
+  const workflowStatus = norm(raw.loanWorkflowStatus)
+  const status = norm(raw.status)
   const productType = String(raw.productType || "").trim().toUpperCase()
   const fulfillment = extractPostApprovalFulfillment(raw)
-  if (!fulfillment) return false
+  const pafStatus = norm(fulfillment?.status)
 
   if (productType && productType !== "LOAN" && productType !== "MORTGAGE") return false
-
-  const pafStatus = String(fulfillment.status || "").toLowerCase()
-  if (workflowStatus !== "approved" || pafStatus !== "offer_pending") return false
+  if (isTerminalWorkflow(workflowStatus, pafStatus)) return false
+  if (raw.offerAcceptedAt || raw.offerDeclinedAt) return false
+  if (!LETTER_OPEN_PAF.has(pafStatus)) return false
+  if (!isPastApproval(workflowStatus, status, pafStatus)) return false
 
   if (productType === "MORTGAGE") {
-    const stepId = String(fulfillment.currentWorkflowStepId || "")
-      .trim()
-      .toLowerCase()
-      .replace(/-/g, "_")
+    const stepId = norm(fulfillment?.currentWorkflowStepId)
     if (stepId && stepId !== "offer_letter") return false
     if (!stepId && !isVirtualInspectionComplete(extractPafCanonical(raw))) return false
   }
@@ -127,7 +154,7 @@ export function canUploadOfferLetterChoice(raw: Record<string, unknown> | null |
 }
 
 function isTerminalWorkflow(workflowStatus: string, pafStatus: string): boolean {
-  const tokens = ["disbursed", "completed", "declined", "cancelled", "canceled", "rejected", "failed"]
+  const tokens = ["disbursed", "completed", "declined", "cancelled", "canceled", "rejected", "failed", "blacklisted"]
   return tokens.some((t) => workflowStatus.includes(t) || pafStatus.includes(t))
 }
 
@@ -146,32 +173,30 @@ export function merchantOfferLetterUploadBlockReason(
   if (!raw) return null
   if (isAwaitingOfferLetterChoice(raw)) return null
 
-  const workflowStatus = String(raw.loanWorkflowStatus || "").trim().toLowerCase()
+  const workflowStatus = norm(raw.loanWorkflowStatus)
+  const status = norm(raw.status)
   const fulfillment = extractPostApprovalFulfillment(raw)
-  const pafStatus = String(fulfillment?.status || "").trim().toLowerCase()
+  const pafStatus = norm(fulfillment?.status)
 
   if (isTerminalWorkflow(workflowStatus, pafStatus)) {
     return "This application is closed — the offer letter can no longer be changed."
   }
-  if (fulfillment?.offerSentAt && String(fulfillment.status || "").toLowerCase() !== "offer_pending") {
-    return "An offer letter has already been sent for this application."
+  if (pafStatus === "offer_accepted" || raw.offerAcceptedAt) {
+    return "The applicant has accepted the offer — the letter can no longer be changed."
   }
-  if (workflowStatus !== "approved") {
-    return "Approve the application before generating or uploading an offer letter."
+  if (!isPastApproval(workflowStatus, status, pafStatus)) {
+    return "Approve the application on Pending approval first, then choose the offer letter here."
   }
-  const stepId = String(fulfillment?.currentWorkflowStepId || "")
-    .trim()
-    .toLowerCase()
-    .replace(/-/g, "_")
   if (String(raw.productType || "").toUpperCase() === "MORTGAGE") {
-    if (stepId === "virtual_tour" || stepId === "virtual_inspection") {
-      return "Wait for the applicant to finish virtual inspection before sending an offer letter."
+    const stepId = norm(fulfillment?.currentWorkflowStepId)
+    if (stepId === "virtual_tour" || stepId === "virtual_inspection" || !stepId) {
+      return "Wait for the applicant to finish the virtual inspection before sending an offer letter."
     }
-    if (stepId && stepId !== "offer_letter") {
-      return "Offer letter actions are only available on the offer letter mortgage step."
+    if (stepId !== "offer_letter") {
+      return "Offer letter actions are only available on the offer letter step."
     }
   }
-  return "Offer letter actions are not available for this application state."
+  return `Offer letter actions aren't available in this state (${pafStatus || workflowStatus || "unknown"}).`
 }
 
 export async function generateOfferLetter(

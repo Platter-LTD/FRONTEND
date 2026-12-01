@@ -69,13 +69,17 @@ export function useApplicationActions() {
 export function fetchApplicationWithProfile(applicationId: string) {
   const client = getQueryClient()
   return Promise.all([
+    // staleTime 0: the workflow sheets reload after every action and must see the new state,
+    // not the app-wide 60s cache (which kept showing the pre-approval record).
     client.fetchQuery({
       queryKey: applicationKeys.detail(applicationId),
       queryFn: () => applicationApi.getWorkflowApplication(applicationId),
+      staleTime: 0,
     }),
     client.fetchQuery({
       queryKey: applicationKeys.applicantProfile(applicationId),
       queryFn: () => applicationApi.getSpringApplicantProfile(applicationId),
+      staleTime: 0,
     }),
   ] as const)
 }
