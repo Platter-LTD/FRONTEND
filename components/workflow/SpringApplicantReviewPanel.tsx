@@ -1,7 +1,7 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { AlertTriangle, CheckCircle2, ExternalLink, FileText, User } from "lucide-react"
+import { AlertTriangle, CheckCircle2, ExternalLink, FileText, Mail, Phone, User } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import {
@@ -155,9 +155,33 @@ export function SpringApplicantReviewPanel({
   const personalRows = flattenPersonalInfo(kyc?.personalInfo)
   const partialErrors = profile?.partialErrors ?? []
 
+  // Contact details: Spring auth profile first, then every place the Plata application carries them
+  // (`customerEmail` / `customerPhone`, the contract snapshot, the applicant profile snapshot).
+  const firstText = (...values: unknown[]) =>
+    values.map((v) => (typeof v === "string" ? v.trim() : "")).find(Boolean) || ""
+  const plataProfileSnapshot =
+    plataApp?.applicantProfileSnapshot && typeof plataApp.applicantProfileSnapshot === "object"
+      ? (plataApp.applicantProfileSnapshot as Record<string, unknown>)
+      : undefined
+  const contactEmail = firstText(
+    auth?.email,
+    app?.email,
+    plataApp?.customerEmail,
+    plataApp?.email,
+    plataSnapshot?.applicantEmail,
+    plataProfileSnapshot?.email,
+  )
+  const contactPhone = firstText(
+    auth?.phone,
+    plataApp?.customerPhone,
+    plataApp?.phone,
+    plataSnapshot?.applicantPhone,
+    plataProfileSnapshot?.phone,
+  )
+
   const identityRows = [
-    { label: "Email", value: auth?.email || app?.email || String(plataApp?.email || "—") },
-    { label: "Phone", value: auth?.phone || String(plataApp?.phone || "—") },
+    { label: "Email", value: contactEmail || "—" },
+    { label: "Phone", value: contactPhone || "—" },
     { label: "User ID", value: auth?.userId || profile?.userId || String(plataApp?.userId || "—") },
     { label: "Country", value: auth?.country || "—" },
     { label: "Account status", value: auth?.status || "—" },
@@ -298,6 +322,22 @@ export function SpringApplicantReviewPanel({
                 </Badge>
               ) : null}
             </div>
+            {contactEmail || contactPhone ? (
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
+                {contactEmail ? (
+                  <a href={`mailto:${contactEmail}`} className="inline-flex items-center gap-1.5 text-gray-700 hover:text-[#8B7355] hover:underline">
+                    <Mail className="h-3.5 w-3.5 text-gray-400" />
+                    {contactEmail}
+                  </a>
+                ) : null}
+                {contactPhone ? (
+                  <a href={`tel:${contactPhone.replace(/\s+/g, "")}`} className="inline-flex items-center gap-1.5 text-gray-700 hover:text-[#8B7355] hover:underline">
+                    <Phone className="h-3.5 w-3.5 text-gray-400" />
+                    {contactPhone}
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
             <p className="mt-0.5 text-xs text-gray-500">
               {profile?.fetchedAt
                 ? `Profile fetched ${formatProfileDate(profile.fetchedAt)}`
