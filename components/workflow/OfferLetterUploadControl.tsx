@@ -46,7 +46,10 @@ export function OfferLetterUploadControl({
         ? "System-generated letter"
         : null
 
-  if (!awaitingChoice && !offer?.pdfUrl && !letterAlreadySent) return null
+  // Never render an empty step: when the actions aren't available, say why.
+  if (!awaitingChoice && !offer?.pdfUrl && !letterAlreadySent) {
+    return blockReason ? <p className="text-[11px] leading-relaxed text-amber-800">{blockReason}</p> : null
+  }
 
   const handlePick = () => inputRef.current?.click()
 
